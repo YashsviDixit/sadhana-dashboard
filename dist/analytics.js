@@ -45,15 +45,17 @@
   const config=root.SadhanaAnalyticsConfig||{},loc=root.location;
   let disabled=false;try{const p=new URLSearchParams(loc.search);if(p.get('analytics')==='off')root.localStorage.setItem('sadhana_usage_disabled','1');else if(p.get('analytics')==='on')root.localStorage.removeItem('sadhana_usage_disabled');disabled=root.localStorage.getItem('sadhana_usage_disabled')==='1';}catch(_){disabled=new URLSearchParams(loc.search).get('analytics')==='off';}
   const enabled=config.enhancedMeasurementDisabled===true&&!disabled&&loc.protocol==='https:'&&loc.hostname==='yashsvidixit.github.io'&&/^\/sadhana-dashboard\/(?:index\.html)?$/.test(loc.pathname)&&/^G-[A-Z0-9]+$/.test(config.measurementId||'');
-  const tracker=create({enabled,send:(event,props)=>root.gtag('event',event,props)});root.SadhanaAnalytics=tracker;
+  const tracker=create({enabled,send:(event,props)=>root.gtag('event',event,{...props,send_to:config.measurementId,...(debug?{debug_mode:true}:{})})});root.SadhanaAnalytics=tracker;
   if(!enabled)return;
   let loaded=false;root.dataLayer=root.dataLayer||[];root.gtag=function(){if(loaded||root.dataLayer.length<500)root.dataLayer.push(arguments);};
   const build=typeof config.buildId==='string'?config.buildId:'development';
   // Use a constant page address: query strings, source links and report content are not analytics inputs.
   const page='https://yashsvidixit.github.io/sadhana-dashboard/';
   const debug=new URLSearchParams(loc.search).get('analytics')==='debug';
-  root.gtag('js',new Date());root.gtag('config',config.measurementId,{...(debug?{debug_mode:true}:{}),send_page_view:false,page_location:page,page_title:'Sadhana dashboard',page_referrer:'',allow_google_signals:false,allow_ad_personalization_signals:false});
-  root.gtag('event','page_view',{page_location:page,page_title:'Sadhana dashboard',page_referrer:''});
+  // Set global parameters before initialization; unified Google tags may initialize their destination before config commands.
+  root.gtag('set',{...(debug?{debug_mode:true}:{}),send_page_view:false,page_location:page,page_title:'Sadhana dashboard',page_referrer:'',allow_google_signals:false,allow_ad_personalization_signals:false});
+  root.gtag('js',new Date());root.gtag('config',config.measurementId);
+  root.gtag('event','page_view',{send_to:config.measurementId,...(debug?{debug_mode:true}:{}),page_location:page,page_title:'Sadhana dashboard',page_referrer:''});
   tracker.context({build_id:build});tracker.track('app_open');
   const script=document.createElement('script');script.async=true;script.src='https://www.googletagmanager.com/gtag/js?id='+config.measurementId;script.onload=()=>{loaded=true;};script.onerror=()=>{tracker.stop();root.dataLayer.length=0;};document.head.append(script);
   let base={},openPanel=null,panelStack=[];

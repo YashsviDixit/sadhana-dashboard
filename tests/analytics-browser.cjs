@@ -19,7 +19,7 @@ const root=path.resolve(__dirname,'../dist'),base='https://yashsvidixit.github.i
  await page.goto(base+'?private=person@example.com');
  assert.equal((await events()).filter(x=>x.event==='page_view').length,1);
  assert.equal((await events()).filter(x=>x.event==='view_open').length,1);
- assert.equal(external.length,1);
+ assert.equal(external.length,1);assert.equal(await page.evaluate(()=>dataLayer[0][0]),'set');assert.equal(await page.evaluate(()=>dataLayer[0][1].send_page_view),false);assert.equal(await page.evaluate(()=>dataLayer[0][1].page_location),base);
  const response={name:'sensitive-file.csv',mimeType:'text/csv',buffer:Buffer.from('Timestamp,DATE,NAME,Today chanted round,Today total reading time,Today total hearing time,Sleeping Time,Today\'s Wake-Up Time\n2026-10-02,2026-10-01,Private Fictional Person,16,00:30:00,01:00:00,2100,0500\n')};
  await require('./load-files.cjs')(page,response);
  let ev=await events();assert.equal(ev.filter(x=>x.event==='data_ready').length,1);assert.equal(ev.find(x=>x.event==='source_flow_end').outcome,'committed');
