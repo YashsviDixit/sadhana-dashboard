@@ -1,14 +1,15 @@
 # Sadhana dashboard
 
-A simple dashboard for mentors to explore their students’ daily practice and reporting.
+A dashboard for mentors to explore their students’ daily practice and reporting.
 
 **[Open the dashboard](https://yashsvidixit.github.io/sadhana-dashboard/)**
 
-1. Click **Load data**, choose two local files or Google Sheets, then clarify any flagged names or targets.
-2. Choose dates and explore reporting, chanting, reading, hearing, sleep, and waking.
+1. Click **Load data** and connect Google Sheets or import two Excel/CSV files: daily responses and prescribed targets. Review any names or values that need clarification.
+2. Choose dates and explore reporting, chanting, reading, hearing, sleep, waking, and consecutive concerns.
+3. Use **Export report** to share rankings as a PDF or text.
 
-Click **Start here** in the dashboard for help.
+Open **Start here** in the dashboard for help, or **Feedback & support** to contact the developer.
 
-Your data and confirmations stay in the current tab. Reloading clears them.
+Imported data and confirmations stay in the current tab. Reloading clears them.
 
-This is test version **0.1.0**. You can also [download a copy](https://github.com/YashsviDixit/sadhana-dashboard/releases/tag/v0.1.0) to use on your computer.
+The footer shows the published code’s update time and build identifier. Reload to load the current published dashboard.

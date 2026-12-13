@@ -1,4 +1,4 @@
-# Sadhana dashboard · mentor test version 0.1.0
+# Sadhana dashboard · mentor guide
 
 1. Extract the ZIP completely.
 2. Open `dist/index.html` in a current desktop browser. No Python, Node, Git or installation is needed to use it.
@@ -27,7 +27,7 @@ Use **Export report** beside Load data at the top to choose report dates and ran
 
 The default report includes Reporting, Overall score, Chanting and Reading. Expand **Choose report sections** for Hearing, Waking or Sleeping. Practice results are average methodology marks out of 20; overall is out of 100. Every selected date counts, and missing/unreadable components earn zero credit while readable components retain their marks. This export-only policy does not change the dashboard averages or the original data. Missing personal targets do not become zero scores: affected export results say Target unavailable and are unranked.
 
-Please report the browser/OS, version 0.1.0, what you tried, and what went wrong. Use fictional or redacted examples when sharing feedback. Desktop Chrome has been tested; other browsers and mobile file workflows need mentor testing. The date presets end yesterday in India time, so use explicit dates when testing an old export.
+Please report the browser/OS, the build identifier shown in the footer, what you tried, and what went wrong. Use fictional or redacted examples when sharing feedback. Desktop Chrome has been tested; other browsers and mobile file workflows need mentor testing. The date presets end yesterday in India time, so use explicit dates when testing an old export.
 
 Clock values need explicit clock notation, such as `04:30`, `0430`, or `4:30 AM`. Four-digit HHMM choices such as `2300` in response clock columns are also accepted when Sheets stores them as ordinary numbers. AM/PM punctuation such as `4Am.` is accepted. Decimal-looking entries such as `4.5`, short numbers without clock-format metadata, and unclear text require clarification; the dashboard does not guess their meaning. Durations with explicit units, such as `4.5 minutes`, retain those units.
 
