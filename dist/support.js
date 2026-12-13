@@ -23,7 +23,8 @@
     event.preventDefault();const message=$('feedbackMessage').value.trim();if(!message){$('feedbackMessage').setCustomValidity('Please enter a message.');$('feedbackMessage').reportValidity();return;}
     const version=document.querySelector('meta[name="app-version"]').content;
     const subject='Sadhana dashboard · '+$('feedbackType').value;
-    const body=message+'\n\n---\nDashboard version: '+version+'\nBrowser: '+navigator.userAgent;
+    const build=document.querySelector('meta[name="app-build"]').content;
+    const body=message+'\n\n---\nDashboard version: '+version+'\nDashboard build: '+build+'\nBrowser: '+navigator.userAgent;
     $('supportEmailText').value='To: '+email+'\nSubject: '+subject+'\n\n'+body;
     $('supportMailLink').href='mailto:'+email+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
     $('supportPreview').hidden=false;usage.track('support_action',{action:'email_prepared',value:feedbackKind()});

@@ -21,13 +21,7 @@ jobs:
       - name: Set build revision
         env:
           DASHBOARD_BUILD: ${{ github.sha }}
-        run: |
-          python3 - <<'PYTHON'
-          import json, os
-          from pathlib import Path
-          config = Path('dist/analytics-config.js')
-          config.write_text(config.read_text().replace("buildId:'development'", 'buildId:' + json.dumps(os.environ['DASHBOARD_BUILD'])))
-          PYTHON
+        run: python3 scripts/prepare_pages.py
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
