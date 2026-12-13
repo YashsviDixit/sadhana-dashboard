@@ -18,6 +18,16 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v6
+      - name: Set build revision
+        env:
+          DASHBOARD_BUILD: ${{ github.sha }}
+        run: |
+          python3 - <<'PYTHON'
+          import json, os
+          from pathlib import Path
+          config = Path('dist/analytics-config.js')
+          config.write_text(config.read_text().replace("buildId:'development'", 'buildId:' + json.dumps(os.environ['DASHBOARD_BUILD'])))
+          PYTHON
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
