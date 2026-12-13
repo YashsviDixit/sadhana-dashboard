@@ -9,10 +9,10 @@ FILES = [
     'dist/index.html', 'dist/style.css', 'dist/help.css', 'dist/help-short.css',
     'dist/distribution.css', 'dist/app.js', 'dist/engine.js', 'dist/help.js',
     'dist/mentor-tools.js', 'dist/mentor-tools.css',
-    'dist/support.js',
+    'dist/support.js', 'dist/analytics-config.js', 'dist/analytics.js',
     'dist/report-document.js',
     'dist/data-sources.js', 'dist/name-matching.js', 'dist/source-workspace.js',
-    'dist/google-sheets.js', 'dist/sources-ui.js', 'dist/sources.css',
+    'dist/google-sheets.js', 'dist/google-picker.js', 'dist/sources-ui.js', 'dist/sources.css',
     'dist/session.js', 'dist/vendor/xlsx.full.min.js', 'dist/vendor/LICENSE',
 ]
 
