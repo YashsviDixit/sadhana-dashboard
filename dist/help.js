@@ -64,6 +64,7 @@
       <button data-guide-view="overview" data-guide-axis="wake">Early waking<span>Open waking →</span></button>
       <button data-guide-view="quality">Entries to clarify<span>Open data quality →</span></button>
     </div></section>
+    <section class="guide-section"><h2>Usage statistics</h2><p>When enabled on the hosted dashboard, Google Analytics measures visits, device/browser details, approximate location, feature use, active time and technical outcomes to help improve the tool. Analytics uses browser identifiers to estimate repeat visits. Imported names, practice records, sheet links and Google access tokens are not included in usage events. Local and offline copies do not send usage statistics.</p><p><a href="?analytics=off">Disable usage statistics on this browser</a> · <a href="?analytics=on">Enable usage statistics</a>. These links reopen the dashboard and clear this tab’s imported data.</p></section>
   `;
   document.getElementById('cards').before(page);
   const nav=document.createElement('button');nav.className='nav';nav.dataset.view='help';nav.setAttribute('aria-label','Help & getting started');nav.innerHTML='? <span>Help & getting started</span>';document.querySelector('.sidebar-bottom').before(nav);

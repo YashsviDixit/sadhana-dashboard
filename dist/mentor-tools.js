@@ -1,10 +1,11 @@
 'use strict';
 (function(){
+  const usage=window.SadhanaAnalytics||{track(){}};
   const nav=document.createElement('button');nav.className='nav';nav.dataset.view='concerns';nav.setAttribute('aria-label','Consecutive concerns');nav.innerHTML='⚑ <span>Consecutive concerns</span>';document.querySelector('.nav[data-view="quality"]').before(nav);
   const controls=document.createElement('div');controls.id='concernControls';controls.className='concern-controls';
   controls.innerHTML='<label>At least <input id="concernDays" type="number" min="1" max="366" value="3" aria-label="Minimum consecutive concern days"> consecutive concern days</label><select id="concernScope" aria-label="Concern streak timing"><option value="any">Anywhere in selected period</option><option value="ongoing">Still ongoing at period end</option></select><p id="concernExplanation"></p>';
   document.querySelector('.toolbar').after(controls);
-  for(const id of ['concernDays','concernScope'])$(id).addEventListener('change',()=>{if(!$(id).checkValidity())return;render();});
+  for(const id of ['concernDays','concernScope'])$(id).addEventListener('change',()=>{if(!$(id).checkValidity())return;render();usage.track('control_change',id==='concernDays'?{control:'concern_minimum',minimum:+$(id).value}:{control:'concern_scope',scope:$(id).value});});
   const button=document.createElement('button');button.id='exportSummary';button.className='import-button secondary';button.textContent='Export report';$('importResponses').after(button);
   let printReport='';
   const dialog=document.createElement('dialog');dialog.id='exportDialog';dialog.setAttribute('aria-labelledby','exportTitle');
@@ -15,7 +16,7 @@
   $('exportForm').onsubmit=event=>{
     event.preventDefault();const start=$('exportStart').value,end=$('exportEnd').value,selected=Array.from(dialog.querySelectorAll('[name="ranking"]:checked'),el=>el.value);
     const error=!E.date(start)||!E.date(end)||start>end?'Choose a valid start and end date.':!selected.length?'Choose at least one ranking.':!prepared.names.size?'Load your data first.':'';
-    $('exportError').textContent=error;if(error){$('exportResult').hidden=true;return;}
+    $('exportError').textContent=error;if(error){$('exportResult').hidden=true;usage.track('app_error',{entry_point:'report',error_code:!E.date(start)||!E.date(end)||start>end?'report_invalid_range':!selected.length?'report_no_sections':'report_no_data'});return;}
     const length=E.distance(end,start)+1;
     const lines=['SADHANA SUMMARY',fmtDate(start)+' – '+fmtDate(end)+' · '+length+' days','Lowest first. Average daily methodology marks across every selected date.','Duplicate submissions invalidate the entire practice date. Missing or unreadable components earn zero credit; readable components retain their marks. This is an export policy, not a claim that no practice occurred.',(workspace.prescriptions?'Matched personal targets apply across this period. Unresolved targets are shown as unavailable and are not ranked.':'Default targets: 16 rounds, 60 min reading/hearing; personal targets used where confirmed.')+' Waking and sleeping marks follow the methodology time bands.',''];
     const sections=[];
@@ -46,13 +47,13 @@
       lines.push('');
     }
     printReport=window.SadhanaReportDocument({start,end,length,sections});
-    $('exportText').value=lines.join('\n');$('exportResult').hidden=false;
+    $('exportText').value=lines.join('\n');$('exportResult').hidden=false;usage.track('report_preview',{sections:selected.join(','),range_days:length});
   };
-  $('copySummary').onclick=async()=>{try{await navigator.clipboard.writeText($('exportText').value);toast('Summary copied. Paste it into WhatsApp.');}catch(_){$('exportText').focus();$('exportText').select();toast('Select and copy the preview text to share it.');}};
-  $('downloadSummary').onclick=()=>{const url=URL.createObjectURL(new Blob([$('exportText').value],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='sadhana-summary-'+$('exportStart').value+'-to-'+$('exportEnd').value+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+  $('copySummary').onclick=async()=>{try{await navigator.clipboard.writeText($('exportText').value);usage.track('report_action',{action:'clipboard_succeeded',format:'text'});toast('Summary copied. Paste it into WhatsApp.');}catch(_){usage.track('report_action',{action:'clipboard_fallback',format:'text'});$('exportText').focus();$('exportText').select();toast('Select and copy the preview text to share it.');}};
+  $('downloadSummary').onclick=()=>{const url=URL.createObjectURL(new Blob([$('exportText').value],{type:'text/plain;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='sadhana-summary-'+$('exportStart').value+'-to-'+$('exportEnd').value+'.txt';a.click();usage.track('report_action',{action:'download_initiated',format:'text'});setTimeout(()=>URL.revokeObjectURL(url),1000);};
   const pdfButton=document.createElement('button');pdfButton.id='exportPdf';pdfButton.className='import-button';pdfButton.textContent='PDF / Print report';$('copySummary').before(pdfButton);
   const exportActions=$('copySummary').parentElement;$('exportResult').prepend(exportActions);
   const pdfHint=document.createElement('p');pdfHint.textContent='PDF opens a formatted report in a new tab. Choose Print / Save as PDF there, then select Save as PDF in your browser’s print window.';exportActions.after(pdfHint);
-  pdfButton.onclick=()=>{const report=window.open('','_blank');if(!report){toast('Allow pop-ups for this site to open the PDF report.');return;}report.opener=null;report.document.open();report.document.write(printReport);report.document.close();report.document.getElementById('printReport').onclick=()=>report.print();};
+  pdfButton.onclick=()=>{const report=window.open('','_blank');if(!report){usage.track('report_action',{action:'popup_blocked',format:'pdf'});toast('Allow pop-ups for this site to open the PDF report.');return;}report.opener=null;report.document.open();report.document.write(printReport);report.document.close();usage.track('report_action',{action:'tab_opened',format:'pdf'});report.document.getElementById('printReport').onclick=()=>{usage.track('report_action',{action:'print_requested',format:'pdf'});report.print();};};
   render();
 })();

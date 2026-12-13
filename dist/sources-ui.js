@@ -4,10 +4,23 @@
   const P=window.SadhanaGooglePicker;
   const defaultSheets=()=>({responses:{...G.DEFAULT_SHEETS.responses},prescriptions:{...G.DEFAULT_SHEETS.prescriptions}});
   let selectedSheets=defaultSheets(),accessNeeded=false,pickerReady=false,skipPickerClose=false,pendingRole=null;
+  const noopFlow={step(){},read(){},commit(){},end(){}};
+  let sourceFlow=null;
+  function track(event,props){try{window.SadhanaAnalytics?.track(event,props);}catch(_){}}
+  function beginFlow(method='undecided',operation=workspace.responses?'replace':'initial',entry_point='load'){
+    finishFlow(sourceFlow,'superseded');
+    let handle=noopFlow;try{handle=window.SadhanaAnalytics?.startFlow({method,operation,entry_point})||noopFlow;}catch(_){}
+    sourceFlow={handle,method,operation,entry_point,ended:false,review:false};return sourceFlow;
+  }
+  function ensureFlow(method){return !sourceFlow||sourceFlow.ended?beginFlow(method,refreshRequested?'refresh':workspace.responses?'replace':'initial','retry'):sourceFlow;}
+  function flowStep(flow,stage,status,props={}){if(flow&&!flow.ended)try{flow.handle.step(stage,status,{method:flow.method,...props});}catch(_){}}
+  function finishFlow(flow,outcome,props={}){if(!flow||flow.ended)return;if(flow.review&&['cancelled','superseded'].includes(outcome))track('source_review',{method:flow.method,operation:flow.operation,status:'cancelled',...(setup?.flow===flow?reviewCounts():{})});flow.ended=true;try{flow.handle.end(outcome,{method:flow.method,...props});}catch(_){}}
+  function errorCode(error,fallback){const code=['missing_file','file_too_large','empty_source','file_parse','picker_selection','picker_duplicate'].includes(error?.analyticsCode)?error.analyticsCode:fallback;return error?.name==='AbortError'?'aborted':[401,403,404,429].includes(error?.status)?'http_'+error.status:error?.status>=500?'server_error':code;}
+  function reviewCounts(){return {changed_matches:[...draftLinks].filter(([id,p])=>p.group!==initialLinks.get(id)?.group).length,changed_targets:[...draftTargets].filter(([key,t])=>targetFields.some(k=>t[k]!==targetRows.find(r=>r.key===key)?.base[k])).length};}
   const targetFields=['rounds','reading','hearing'];
   const rawText=E.displayRaw;
   const targetText=t=>M.valid(t||{})?t.rounds+' rounds · '+t.reading+' min reading · '+t.hearing+' min hearing':'Targets need clarification';
-  let googleToken=null,expires=0,tokenClient=null,controller=null,generation=0,authorizationGeneration=null,googleConfig=null;
+  let googleToken=null,expires=0,tokenClient=null,controller=null,generation=0,authorizationGeneration=null,authorizationFlow=null,googleConfig=null;
   let setup=null,draftLinks=new Map(),draftTargets=new Map(),targetRows=[],initialLinks=new Map(),editingPerson=null,draggedGroup=null,selectedGroup=null,activeValue=null,refreshRequested=false;
 
   function addDialog(id,title,body){
@@ -76,11 +89,17 @@
     $('sourcesDialogTitle').textContent={sources:'Load your data',names:editingPerson?'Choose a name from the prescribed targets sheet':'All name matches',targets:'A few things to check'}[step];sources.scrollTop=0;$('sourcesDialogTitle').focus();
   }
   function chooseMethod(method){
+    if(method&&sourceFlow?.ended)ensureFlow(method);
+    if(method&&sourceFlow&&sourceFlow.method!==method){
+      if(sourceFlow.method!=='undecided'){cancelRead();beginFlow(method,sourceFlow.operation,sourceFlow.entry_point);}else sourceFlow.method=method;
+    }
+    if(method)flowStep(sourceFlow,'method','succeeded');
     $('localSourcesForm').hidden=method!=='local';$('googleSourcesForm').hidden=method!=='google';
     for(const [id,value]of [['chooseLocal','local'],['chooseGoogle','google']])$(id).setAttribute('aria-pressed',String(method===value));
     if(method==='google')initializeGoogle();
   }
-  function openSources(method){
+  function openSources(method,operation,entry_point='load'){
+    cancelRead();beginFlow(method||'undecided',operation,entry_point);
     setup=null;draftTargets.clear();stepTo('sources');updateStatus();if(!sources.open)sources.showModal();chooseMethod(method||null);
   }
   function updateStatus(){
@@ -95,42 +114,45 @@
     banner.innerHTML='<span>'+targetCount+' students need targets · '+valueCount+' practice values need clarification.</span><button class="text-button" data-open-review="setup">Review data</button><button class="text-button" data-open-review="values">Review values</button>';
   }
   function commitChanges(){syncWorkspace();render();if($('studentDialog').open)student(activeStudent);}
-  function stagePair(pair,config,asRefresh=false,inspect=false){
+  function stagePair(pair,config,asRefresh=false,inspect=false,flow=sourceFlow){
     const next=workspace.copy();next.setResponses(pair.responses.rows,pair.responses);next.setPrescriptions(pair.prescriptions.rows,pair.prescriptions);
     const sameResponse=workspace.responses?.key===pair.responses.key;
     const nextData={...data,source:pair.responses.title,rows:pair.responses.rows,prescriptions:pair.prescriptions.rows,roster:sameResponse||!workspace.responses?data.roster:[]};
     const nextPrepared=E.prepare({...nextData,valueOverrides:next.corrections});next.targets(nextPrepared.names);
-    setup={workspace:next,data:nextData,prepared:nextPrepared,config};draftLinks=M.proposals(nextPrepared.names,next.groups,next.links);initialLinks=new Map(draftLinks);draftTargets.clear();editingPerson=null;
+    setup={workspace:next,data:nextData,prepared:nextPrepared,config,flow,inspect};draftLinks=M.proposals(nextPrepared.names,next.groups,next.links);initialLinks=new Map(draftLinks);draftTargets.clear();editingPerson=null;
     const pendingNames=nameQuestions().length;
     const preview=next.copy();preview.confirmLinks(draftLinks);buildTargetRows(preview);
     const pendingTargets=targetRows.filter(r=>r.group&&!r.ready).length;
+    setup.reviewRequired=!!(pendingNames||pendingTargets);
+    if(!inspect&&flow&&!flow.ended)try{flow.handle.read({method:flow.method,row_count:pair.responses.rows.length,name_count:nextPrepared.names.size,pending_names:pendingNames,pending_targets:pendingTargets});}catch(_){}
     if(!inspect&&!pendingNames&&!pendingTargets){acceptReview();toast('Data loaded. Names and targets are ready.');return;}
     if(asRefresh&&sameResponse&&workspace.prescriptions?.key===pair.prescriptions.key){
       const nextTargets=next.targets(nextPrepared.names);
       const newIdentity=[...nextPrepared.names.keys()].some(id=>!next.links.has(id));
       const newTarget=[...nextPrepared.names.keys()].some(id=>!M.valid(nextTargets[id])&&(M.valid(targets[id]||{})||!prepared.names.has(id)));
-      if(!newIdentity&&!newTarget){applySetup();toast('Both sheets refreshed.');return;}
+      if(!newIdentity&&!newTarget){setup.reviewRequired=false;applySetup();toast('Both sheets refreshed.');return;}
     }
+    if(flow&&!flow.ended){flow.review=true;flowStep(flow,'review','started');track('source_review',{method:flow.method,operation:flow.operation,status:'opened',stage:inspect?'inspect':'unresolved',pending_names:pendingNames,pending_targets:pendingTargets});}
     renderReview();stepTo('targets');
   }
   function reviewCurrent(){
     if(!workspace.responses||!workspace.prescriptions)return openSources();
-    stagePair({responses:workspace.responses,prescriptions:workspace.prescriptions},googleConfig,false,true);if(!sources.open)sources.showModal();
+    cancelRead();beginFlow(workspace.responses.kind==='google'?'google':'local','inspect','review');stagePair({responses:workspace.responses,prescriptions:workspace.prescriptions},googleConfig,false,true);if(!sources.open)sources.showModal();
   }
   async function readFile(file,kind){
-    if(!file)throw new Error('Select both the daily response file and the personal prescription file.');
-    if(file.size>30*1024*1024)throw new Error((kind==='responses'?'Response':'Prescription')+' file must be smaller than 30 MB.');
+    if(!file)throw Object.assign(new Error('Select both the daily response file and the personal prescription file.'),{analyticsCode:'missing_file'});
+    if(file.size>30*1024*1024)throw Object.assign(new Error((kind==='responses'?'Response':'Prescription')+' file must be smaller than 30 MB.'),{analyticsCode:'file_too_large'});
     try{
       const wb=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false,cellNF:true,raw:/\.csv$/i.test(file.name)}),sheets=S.workbook(wb,XLSX);
       const rows=kind==='responses'?S.responseRows(sheets):S.prescriptions(sheets);
-      if(!rows.length)throw new Error('No entries found.');
+      if(!rows.length)throw Object.assign(new Error('No entries found.'),{analyticsCode:'empty_source'});
       return {rows,key:'file:'+file.name,title:file.name,kind:'file',loadedAt:new Date().toISOString()};
-    }catch(e){throw new Error((kind==='responses'?'Responses':'Prescriptions')+': '+e.message);}
+    }catch(e){throw Object.assign(new Error((kind==='responses'?'Responses':'Prescriptions')+': '+e.message),{analyticsCode:e.analyticsCode||'file_parse'});}
   }
   $('localSourcesForm').onsubmit=async e=>{
-    e.preventDefault();cancelRead();const current=generation;setBusy(true);$('localStatus').textContent='Reading both files…';
-    try{const [responses,prescriptions]=await Promise.all([readFile($('upload').files[0],'responses'),readFile($('prescriptionUpload').files[0],'prescriptions')]);if(current!==generation)return;stagePair({responses,prescriptions},null);$('localStatus').textContent='';}
-    catch(error){if(current===generation)$('localStatus').textContent=error.message+' Previously loaded data has been kept.';}
+    e.preventDefault();const flow=ensureFlow('local');cancelRead();const current=generation;flowStep(flow,'read','started');setBusy(true);$('localStatus').textContent='Reading both files…';
+    try{const [responses,prescriptions]=await Promise.all([readFile($('upload').files[0],'responses'),readFile($('prescriptionUpload').files[0],'prescriptions')]);if(current!==generation)return;flowStep(flow,'read','succeeded');stagePair({responses,prescriptions},null,false,false,flow);$('localStatus').textContent='';}
+    catch(error){if(current===generation){const error_code=errorCode(error,'file_read');flowStep(flow,'read','failed',{error_code});finishFlow(flow,'failed',{error_code});$('localStatus').textContent=error.message+' Previously loaded data has been kept.';}}
     finally{if(current===generation)setBusy(false);}
   };
 
@@ -225,7 +247,7 @@
   });
   $('targetReviewForm').onsubmit=e=>{
     e.preventDefault();if(!setup)return;
-    for(const [key,t]of draftTargets){if(!M.valid(t)||!Number.isInteger(t.rounds)||t.rounds>1000||t.reading>1440||t.hearing>1440){$('targetError').textContent='Complete the three positive target values for '+targetRows.find(r=>r.key===key).name+', or undo that edit to leave it unresolved.';return;}}
+    for(const [key,t]of draftTargets){if(!M.valid(t)||!Number.isInteger(t.rounds)||t.rounds>1000||t.reading>1440||t.hearing>1440){track('source_review',{method:setup.flow?.method,operation:setup.flow?.operation,status:'failed',error_code:'target_invalid'});$('targetError').textContent='Complete the three positive target values for '+targetRows.find(r=>r.key===key).name+', or undo that edit to leave it unresolved.';return;}}
     acceptReview();toast('Data loaded.');
   };
   function acceptReview(){
@@ -234,7 +256,13 @@
     applySetup();
   }
   function applySetup(){
-    const accepted=setup;workspace=accepted.workspace;data=accepted.data;googleConfig=accepted.config;commitChanges();setup=null;draftTargets.clear();sources.close();
+    const accepted=setup,flow=accepted.flow,counts=reviewCounts();
+    if(flow&&!flow.ended&&flow.review){flowStep(flow,'review','succeeded');track('source_review',{method:flow.method,operation:flow.operation,status:'accepted',...counts});}
+    if(counts.changed_matches)track('review_change',{action:'match_commit',count:counts.changed_matches});
+    if(counts.changed_targets)track('review_change',{action:'target_commit',count:counts.changed_targets});
+    workspace=accepted.workspace;data=accepted.data;googleConfig=accepted.config;commitChanges();
+    if(flow&&!flow.ended){if(accepted.inspect)finishFlow(flow,'committed');else{flow.ended=true;try{flow.handle.commit({method:flow.method,review_required:accepted.reviewRequired,commit_mode:flow.review?'review_confirmed':flow.operation==='refresh'?'auto_refresh':'auto_ready',...counts});}catch(_){}}}
+    setup=null;draftTargets.clear();sources.close();
   }
 
   function renderValues(){
@@ -250,30 +278,34 @@
     input.value=parsed===null?'':clock?String(Math.floor(parsed/60)).padStart(2,'0')+':'+String(Math.round(parsed%60)).padStart(2,'0'):parsed;
     $('valueLabel').firstChild.textContent=clock?'Clock time (24-hour)':quantity?'Duration in minutes':'Number of rounds';$('sameValues').checked=false;$('valueError').textContent='';$('resetValue').hidden=old===undefined;valueDialog.showModal();
   }
-  $('valueForm').onsubmit=e=>{e.preventDefault();const {row,field}=activeValue;try{const value=['reading','hearing'].includes(field)?{kind:'minutes',value:+$('correctedValue').value}:field==='rounds'?+$('correctedValue').value:$('correctedValue').value;workspace.correct(row,field,value,$('sameValues').checked);commitChanges();renderValues();valueDialog.close();toast('Value clarified in this tab.');}catch(error){$('valueError').textContent=error.message;}};
-  $('resetValue').onclick=()=>{delete workspace.corrections[activeValue.row][activeValue.field];commitChanges();renderValues();valueDialog.close();};
+  $('valueForm').onsubmit=e=>{e.preventDefault();const {row,field}=activeValue;try{const value=['reading','hearing'].includes(field)?{kind:'minutes',value:+$('correctedValue').value}:field==='rounds'?+$('correctedValue').value:$('correctedValue').value;const before=new Map(Object.entries(workspace.corrections).map(([key,fields])=>[key,JSON.stringify(fields[field])]));workspace.correct(row,field,value,$('sameValues').checked);const count=Object.entries(workspace.corrections).reduce((n,[key,fields])=>n+(JSON.stringify(fields[field])!==before.get(key)?1:0),0);if(count)track('review_change',{action:'value_apply',field,count});commitChanges();renderValues();valueDialog.close();toast('Value clarified in this tab.');}catch(error){track('review_change',{action:'value_apply',field,status:'failed',error_code:'value_invalid'});$('valueError').textContent=error.message;}};
+  $('resetValue').onclick=()=>{if(workspace.corrections[activeValue.row]?.[activeValue.field]!==undefined)track('review_change',{action:'value_remove',field:activeValue.field,count:1});delete workspace.corrections[activeValue.row][activeValue.field];commitChanges();renderValues();valueDialog.close();};
   document.addEventListener('click',e=>{const b=e.target.closest('[data-open-review]');if(b)(b.dataset.openReview==='setup'?reviewCurrent:showValues)();const v=e.target.closest('[data-value-row]');if(v)showValue(+v.dataset.valueRow,v.dataset.valueField);});
 
   function initializeGoogle(){
-    if(!/^https?:$/.test(location.protocol)){$('googleStatus').textContent='Google sign-in needs the hosted dashboard or localhost. Choose Local files here.';return;}
+    const flow=sourceFlow;
+    if(!/^https?:$/.test(location.protocol)){flowStep(flow,'google_init','failed',{error_code:'unsupported_protocol'});finishFlow(flow,'failed',{error_code:'unsupported_protocol'});$('googleStatus').textContent='Google sign-in needs the hosted dashboard or localhost. Choose Local files here.';return;}
     if(tokenClient&&pickerReady){setBusy(false);return;}
     $('googleStatus').textContent='Loading Google sign-in and file picker…';
-    P.ready().then(()=>{pickerReady=true;setBusy(false);if(tokenClient)$('googleStatus').textContent=hasGoogleToken()?'Load the two sheets shown below, or change either selection.':'Sign in to load the two sheets shown below.';}).catch(error=>{$('googleStatus').textContent=error.message;});
+    flowStep(flow,'picker_init','started');
+    P.ready().then(()=>{if(sourceFlow===flow)flowStep(flow,'picker_init','succeeded');pickerReady=true;setBusy(false);if(tokenClient)$('googleStatus').textContent=hasGoogleToken()?'Load the two sheets shown below, or change either selection.':'Sign in to load the two sheets shown below.';}).catch(error=>{if(sourceFlow===flow){flowStep(flow,'picker_init','failed',{error_code:'picker_init'});finishFlow(flow,'failed',{error_code:'picker_init'});}$('googleStatus').textContent=error.message;});
     if(tokenClient||$('googleIdentityScript'))return;
+    flowStep(flow,'auth_init','started');
     const script=document.createElement('script');script.id='googleIdentityScript';script.src='https://accounts.google.com/gsi/client';script.async=true;
     script.onload=()=>{
+      if(sourceFlow===flow)flowStep(flow,'auth_init','succeeded');
       tokenClient=google.accounts.oauth2.initTokenClient({client_id:G.CLIENT_ID,scope:G.SCOPE,include_granted_scopes:false,
-        error_callback:()=>{authorizationGeneration=null;pendingRole=null;setBusy(false);$('googleStatus').textContent='The Google popup did not complete. Allow popups and try again.';},
+        error_callback:error=>{if(authorizationGeneration===generation){const flow=authorizationFlow,cancelled=error?.type==='popup_closed';flowStep(flow,'auth',cancelled?'cancelled':'failed',{error_code:cancelled?'popup_closed':'auth_popup'});finishFlow(flow,cancelled?'cancelled':'failed',{error_code:cancelled?'popup_closed':'auth_popup'});}authorizationGeneration=null;authorizationFlow=null;pendingRole=null;setBusy(false);$('googleStatus').textContent='The Google popup did not complete. Allow popups and try again.';},
         callback:response=>{
           if(authorizationGeneration!==generation){delete response.access_token;return;}
-          authorizationGeneration=null;
-          if(response.error||!response.access_token){pendingRole=null;setBusy(false);$('googleStatus').textContent='Google authorization was not completed. Check account access and app availability.';return;}
+          const authFlow=authorizationFlow;authorizationGeneration=null;authorizationFlow=null;
+          if(response.error||!response.access_token){const cancelled=response.error==='access_denied',error_code=cancelled?'access_denied':'auth_response';flowStep(authFlow,'auth',cancelled?'cancelled':'failed',{error_code});finishFlow(authFlow,cancelled?'cancelled':'failed',{error_code});pendingRole=null;setBusy(false);$('googleStatus').textContent='Google authorization was not completed. Check account access and app availability.';return;}
           const granted=(response.scope||G.SCOPE).split(/\s+/);
           if(!granted.includes(G.SCOPE)||granted.some(scope=>!['openid','email','profile','https://www.googleapis.com/auth/userinfo.email','https://www.googleapis.com/auth/userinfo.profile',G.SCOPE].includes(scope))){
-            delete response.access_token;pendingRole=null;googleToken=null;expires=0;setBusy(false);
+            flowStep(authFlow,'auth','failed',{error_code:'scope_mismatch'});finishFlow(authFlow,'failed',{error_code:'scope_mismatch'});delete response.access_token;pendingRole=null;googleToken=null;expires=0;setBusy(false);
             $('googleStatus').textContent='Google returned permissions beyond selected files. Remove this app’s previous access at myaccount.google.com/connections, then sign in again.';return;
           }
-          googleToken=response.access_token;expires=Date.now()+(Number(response.expires_in)||300)*1000-30000;delete response.access_token;
+          flowStep(authFlow,'auth','succeeded');googleToken=response.access_token;expires=Date.now()+(Number(response.expires_in)||300)*1000-30000;delete response.access_token;
           // Selections express the mentor's intent, not permission. Each read is
           // authorized by Google for the newly signed-in account.
           accessNeeded=false;showSelections();$('googleDisconnect').hidden=false;setBusy(false);
@@ -282,16 +314,16 @@
         }
       });setBusy(false);if(pickerReady)$('googleStatus').textContent='Sign in to load the two sheets shown below.';
     };
-    script.onerror=()=>{script.remove();$('googleStatus').textContent='Google sign-in could not load. Choose Google Sheets again to retry, or use Local files.';};document.head.append(script);
+    script.onerror=()=>{if(sourceFlow===flow){flowStep(flow,'auth_init','failed',{error_code:'auth_init'});finishFlow(flow,'failed',{error_code:'auth_init'});}script.remove();$('googleStatus').textContent='Google sign-in could not load. Choose Google Sheets again to retry, or use Local files.';};document.head.append(script);
   }
   function authorize(role=null){
     if(!tokenClient||!pickerReady){$('googleStatus').textContent='Google sign-in and file picker are not ready. Try Google Sheets again.';return;}
-    pendingRole=role;authorizationGeneration=generation;setBusy(true);$('googleStatus').textContent='Choose your Google account and approve access to files you select.';
-    try{tokenClient.requestAccessToken();}catch(error){authorizationGeneration=null;pendingRole=null;setBusy(false);$('googleStatus').textContent=error.message;}
+    const flow=ensureFlow('google');flowStep(flow,'auth','started');pendingRole=role;authorizationGeneration=generation;authorizationFlow=flow;setBusy(true);$('googleStatus').textContent='Choose your Google account and approve access to files you select.';
+    try{tokenClient.requestAccessToken();}catch(error){flowStep(flow,'auth','failed',{error_code:'auth_request'});finishFlow(flow,'failed',{error_code:'auth_request'});authorizationGeneration=null;authorizationFlow=null;pendingRole=null;setBusy(false);$('googleStatus').textContent=error.message;}
   }
   async function pickSheet(role){
     if(!hasGoogleToken())return authorize(role);
-    cancelRead();const current=generation;controller=new AbortController();const signal=controller.signal;let loadAfter=false;
+    const flow=ensureFlow('google');cancelRead();const current=generation;controller=new AbortController();const signal=controller.signal;let loadAfter=false;flowStep(flow,'picker','started');
     const approving=role==='access',ids=approving?[selectedSheets.responses.id,selectedSheets.prescriptions.id]:null;
     // Picker is outside the native dialog; close that dialog so its top layer cannot cover Google.
     skipPickerClose=true;sources.close();setBusy(true);
@@ -300,43 +332,44 @@
       if(current!==generation)return;
       if(file){
         if(approving){
-          if(file.length!==2||new Set(file.map(f=>f.id)).size!==2||!ids.every(id=>file.some(f=>f.id===id)))throw new Error('Select both sheets shown in the dashboard. If one is missing, ask its owner to share it with this Google account, or use Change to choose another sheet.');
+          if(file.length!==2||new Set(file.map(f=>f.id)).size!==2||!ids.every(id=>file.some(f=>f.id===id)))throw Object.assign(new Error('Select both sheets shown in the dashboard. If one is missing, ask its owner to share it with this Google account, or use Change to choose another sheet.'),{analyticsCode:'picker_selection'});
           // Bind roles by ID, never by the order Google returns the files.
           for(const sheet of Object.values(selectedSheets))sheet.name=file.find(f=>f.id===sheet.id).name;
           accessNeeded=false;loadAfter=true;
         }else{
           const other=role==='responses'?'prescriptions':'responses';
-          if(file.id===selectedSheets[other]?.id)throw new Error('Choose two different spreadsheets: one for responses and one for prescriptions.');
+          if(file.id===selectedSheets[other]?.id)throw Object.assign(new Error('Choose two different spreadsheets: one for responses and one for prescriptions.'),{analyticsCode:'picker_duplicate'});
           selectedSheets[role]=file;accessNeeded=false;
         }
         showSelections();
       }
+      flowStep(flow,'picker',file?'succeeded':'cancelled');if(!file)finishFlow(flow,'cancelled');
       $('googleStatus').textContent=file?'Selected sheets are ready to load.':'Selection cancelled. Your previous selection is unchanged.';
-    }catch(error){if(current===generation&&error.name!=='AbortError')$('googleStatus').textContent=error.message;}
+    }catch(error){if(current===generation){const cancelled=error.name==='AbortError',error_code=errorCode(error,'picker_failed');flowStep(flow,'picker',cancelled?'cancelled':'failed',{error_code});finishFlow(flow,cancelled?'cancelled':'failed',{error_code});if(!cancelled)$('googleStatus').textContent=error.message;}}
     finally{if(current===generation){controller=null;if(!sources.open)sources.showModal();setBusy(false);}}
     if(loadAfter&&current===generation)readGoogle(refreshRequested);
   }
   $('pickResponses').onclick=()=>pickSheet('responses');$('pickPrescriptions').onclick=()=>pickSheet('prescriptions');
   $('googleApprove').onclick=()=>pickSheet('access');
   async function readGoogle(asRefresh=false){
-    let config;try{config=currentConfig();S.sheetId(config.responses);S.sheetId(config.prescriptions);}catch(e){$('googleStatus').textContent=e.message;return;}
+    const flow=ensureFlow('google');let config;try{config=currentConfig();S.sheetId(config.responses);S.sheetId(config.prescriptions);}catch(e){flowStep(flow,'read','failed',{error_code:'sheet_config'});finishFlow(flow,'failed',{error_code:'sheet_config'});$('googleStatus').textContent=e.message;return;}
     if(!googleToken||Date.now()>=expires){googleToken=null;$('googleStatus').textContent='Continue with Google to load both sheets.';return;}
-    cancelRead();const current=generation;controller=new AbortController();const active=controller;let timedOut=false;const timer=setTimeout(()=>{timedOut=true;active.abort();},60000);setBusy(true);$('googleStatus').textContent='Reading both Google Sheets…';
-    try{const pair=await G.readPair(config,googleToken,window.fetch.bind(window),controller.signal);if(current!==generation)return;accessNeeded=false;stagePair(pair,config,asRefresh);$('googleStatus').textContent='Both sources read successfully.';refreshRequested=false;}
-    catch(e){if(current===generation&&(timedOut||e.name!=='AbortError')){accessNeeded=!timedOut&&[403,404].includes(e.status);$('googleStatus').textContent=(timedOut?'The read timed out. Try again.':e.message)+(accessNeeded?' Use Allow access to selected sheets to approve these two files in Google. If a sheet is missing there, this account needs access from its owner.':'')+(workspace.responses?' Previously loaded data has been kept.':'');if(/authorization expired/i.test(e.message)){googleToken=null;expires=0;}}}
+    cancelRead();const current=generation;flowStep(flow,'read','started');controller=new AbortController();const active=controller;let timedOut=false,readStatus=null;const fetchPair=async(...args)=>{const response=await window.fetch(...args);if(!response.ok)readStatus=response.status;return response;};const timer=setTimeout(()=>{timedOut=true;active.abort();},60000);setBusy(true);$('googleStatus').textContent='Reading both Google Sheets…';
+    try{const pair=await G.readPair(config,googleToken,fetchPair,controller.signal);if(current!==generation)return;accessNeeded=false;flowStep(flow,'read','succeeded');stagePair(pair,config,asRefresh,false,flow);$('googleStatus').textContent='Both sources read successfully.';refreshRequested=false;}
+    catch(e){if(current===generation&&(timedOut||e.name!=='AbortError')){const error_code=timedOut?'timeout':errorCode({name:e.name,status:e.status||readStatus},'google_read');flowStep(flow,'read','failed',{error_code});finishFlow(flow,'failed',{error_code});accessNeeded=!timedOut&&[403,404].includes(e.status);$('googleStatus').textContent=(timedOut?'The read timed out. Try again.':e.message)+(accessNeeded?' Use Allow access to selected sheets to approve these two files in Google. If a sheet is missing there, this account needs access from its owner.':'')+(workspace.responses?' Previously loaded data has been kept.':'');if(/authorization expired/i.test(e.message)){googleToken=null;expires=0;}}}
     finally{clearTimeout(timer);if(current===generation){controller=null;setBusy(false);updateStatus();}}
   }
   $('googleSourcesForm').onsubmit=e=>{e.preventDefault();if(!hasGoogleToken())authorize();else readGoogle(refreshRequested);};
-  $('googleDisconnect').onclick=()=>{cancelRead();googleToken=null;expires=0;selectedSheets=defaultSheets();accessNeeded=false;showSelections();setBusy(false);$('googleDisconnect').hidden=true;$('googleStatus').textContent='Google access token forgotten in this tab. Loaded data is retained. You can revoke the app permission in your Google Account.';};
+  $('googleDisconnect').onclick=()=>{finishFlow(sourceFlow,'cancelled',{action:'disconnect'});cancelRead();googleToken=null;expires=0;selectedSheets=defaultSheets();accessNeeded=false;showSelections();setBusy(false);$('googleDisconnect').hidden=true;$('googleStatus').textContent='Google access token forgotten in this tab. Loaded data is retained. You can revoke the app permission in your Google Account.';};
   refresh.onclick=()=>{
-    const config=googleConfig;openSources('google');refreshRequested=true;
+    const config=googleConfig;openSources('google','refresh','refresh');refreshRequested=true;
     if(config){selectedSheets={responses:{id:config.responses,name:config.responseName},prescriptions:{id:config.prescriptions,name:config.prescriptionName}};showSelections();$('responseTab').value=config.responseTab;$('prescriptionTab').value=config.prescriptionTab;}
     if(hasGoogleToken())readGoogle(true);else{$('googleStatus').textContent='Authorization expired. Sign in again to refresh the sheets shown below. Loaded data is retained.';setBusy(false);}
   };
-  sources.addEventListener('close',()=>{if(skipPickerClose){skipPickerClose=false;return;}cancelRead();setup=null;draftLinks.clear();draftTargets.clear();selectedGroup=null;refreshRequested=false;});
+  sources.addEventListener('close',()=>{if(skipPickerClose){skipPickerClose=false;return;}finishFlow(sourceFlow,'cancelled');cancelRead();setup=null;draftLinks.clear();draftTargets.clear();selectedGroup=null;refreshRequested=false;});
   $('chooseLocal').onclick=()=>chooseMethod('local');$('chooseGoogle').onclick=()=>chooseMethod('google');
-  $('importResponses').onclick=()=>openSources();$('startLocal').onclick=()=>openSources('local');$('startGoogle').onclick=()=>openSources('google');header.onclick=reviewCurrent;$('reviewSetup').onclick=reviewCurrent;$('reviewValues').onclick=showValues;
+  $('importResponses').onclick=()=>openSources(undefined,undefined,'import');$('startLocal').onclick=()=>openSources('local',undefined,'start');$('startGoogle').onclick=()=>openSources('google',undefined,'start');header.onclick=reviewCurrent;$('reviewSetup').onclick=reviewCurrent;$('reviewValues').onclick=showValues;
   window.addEventListener('sadhana:render',updateStatus);
-  window.addEventListener('sadhana:clear',()=>{cancelRead();googleToken=null;expires=0;googleConfig=null;selectedSheets=defaultSheets();accessNeeded=false;showSelections();setup=null;activeValue=null;$('googleDisconnect').hidden=true;$('googleSourcesForm').reset();$('localSourcesForm').reset();$('googleStatus').textContent='This tab has been cleared.';for(const d of [sources,values,valueDialog])if(d.open)d.close();updateStatus();});
+  window.addEventListener('sadhana:clear',()=>{finishFlow(sourceFlow,'cancelled',{action:'clear'});cancelRead();googleToken=null;expires=0;googleConfig=null;selectedSheets=defaultSheets();accessNeeded=false;showSelections();setup=null;activeValue=null;$('googleDisconnect').hidden=true;$('googleSourcesForm').reset();$('localSourcesForm').reset();$('googleStatus').textContent='This tab has been cleared.';for(const d of [sources,values,valueDialog])if(d.open)d.close();updateStatus();});
   updateStatus();
 })();

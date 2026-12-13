@@ -26,6 +26,8 @@ const prescribed=()=>snapshot(pID,'Fictional target sheet',[
  const browser=await chromium.launch({executablePath:executable,headless:true});
  try{
   const page=await browser.newPage({viewport:{width:1360,height:1000}}),errors=[],calls=[];page.on('pageerror',e=>errors.push(e.message));
+  // Exercise the real event boundary with an in-memory sink; no analytics service is contacted.
+  await page.route('**/analytics.js',route=>route.fulfill({contentType:'application/javascript',body:'(function(){const module={exports:{}};'+fs.readFileSync(path.join(root,'analytics.js'),'utf8')+';window.usageEvents=[];window.SadhanaAnalytics=module.exports.create({send:(event,props)=>window.usageEvents.push({event,...props})});})();'}));
   await page.route('https://accounts.google.com/gsi/client',route=>route.fulfill({contentType:'application/javascript',body:"window.google=window.google||{};window.google.accounts={oauth2:{initTokenClient:config=>{window.testGoogleScope=config.scope;window.testGoogleUnion=config.include_granted_scopes;return {requestAccessToken:()=>config.callback({access_token:'fictional-browser-token',expires_in:3600,scope:window.testGrantedScope||config.scope})};}}};"}));
   await page.route('https://apis.google.com/js/api.js',route=>route.fulfill({contentType:'application/javascript',body:`
     window.gapi={load:(name,options)=>{window.google=window.google||{};google.picker={
@@ -87,6 +89,7 @@ const prescribed=()=>snapshot(pID,'Fictional target sheet',[
   await approveFiles([defaults.responses.id]);await page.locator('#sourcesDialog').waitFor({state:'visible'});assert.match(await page.locator('#googleStatus').innerText(),/Select both sheets/);assert.equal(calls.length,callsBeforeApproval);
   await approveFiles([defaults.responses.id,pID]);await page.locator('#sourcesDialog').waitFor({state:'visible'});assert.match(await page.locator('#googleStatus').innerText(),/Select both sheets/);assert.equal(calls.length,callsBeforeApproval);
   defaultAccess=true;await approveFiles([defaults.prescriptions.id,defaults.responses.id]);await page.locator('#targetStage').waitFor({state:'visible'});
+  assert.equal(await page.evaluate(()=>usageEvents.filter(e=>e.event==='data_ready').length),0);
   assert.equal(await page.evaluate(()=>data.rows.length),0); // Staged until mentor review, roles survive reversed picker order.
   assert.equal(await page.locator('.identity-question').count(),1);
   await page.locator('[data-close="sourcesDialog"]').click();await page.locator('#startGoogle').click();
@@ -115,6 +118,7 @@ const prescribed=()=>snapshot(pID,'Fictional target sheet',[
   assert.deepEqual(await page.evaluate(()=>targets['example a']),{rounds:8,reading:30,hearing:90});assert.deepEqual(await page.evaluate(()=>targets['example b']),{rounds:16,reading:90,hearing:120});assert.equal(await page.evaluate(()=>targets['example c'].reading),45);
   assert.deepEqual(await page.evaluate(()=>{const r=prepared.records.find(r=>r.name==='Example A');return {sleep:r.sleep,wake:r.wake,total:E.scores(r,targets[r.id]).total,rawSleep:r.original.sleep.value};}),{sleep:1260,wake:300,total:100,rawSleep:2100});
   for(const [id,v]of [['startDate','2026-10-01'],['endDate','2026-10-02']]){await page.locator('#'+id).fill(v);await page.locator('#'+id).dispatchEvent('change');}
+  assert.equal(await page.evaluate(()=>usageEvents.filter(e=>e.event==='data_ready').length),1);
   const coverage=await page.evaluate(()=>E.summarize(prepared,'2026-10-02',2,targets,'reporting').map(s=>s.coverage));
   await page.locator('[data-open-review="values"]').click();await page.locator('[data-value-row="4"][data-value-field="reading"]').click();await page.locator('#correctedValue').fill('45');await page.locator('#valueForm button[type=submit]').click();
   assert.equal(await page.evaluate(()=>prepared.records.find(r=>r.name==='Example C').reading),45);assert.equal(await page.evaluate(()=>data.rows.find(r=>r.name==='Example C').reading),'unclear duration');
@@ -145,6 +149,18 @@ const prescribed=()=>snapshot(pID,'Fictional target sheet',[
   assert.deepEqual(await page.evaluate(()=>targets['example a']),{rounds:8,reading:30,hearing:90});assert.equal(calls.length,beforeFiles);
   await page.locator('#resetData').click();assert.equal(await page.evaluate(()=>data.rows.length),0);assert.equal(await page.evaluate(()=>workspace.prescriptions),null);assert.equal(await page.locator('#refreshSheets').isVisible(),false);
   assert.equal(await page.evaluate(()=>localStorage.length),0);assert.equal(await page.evaluate(()=>sessionStorage.length),0);assert.equal(await page.locator('#responseSheetName').innerText(),defaults.responses.name);assert.equal(await page.locator('#prescriptionSheetName').innerText(),defaults.prescriptions.name);
+  const usageEvents=await page.evaluate(()=>window.usageEvents);
+  const commits=usageEvents.filter(e=>e.event==='data_ready');
+  assert.equal(commits.length,5); // initial Google + retry refresh + reviewed refresh + reauth refresh + local replacement; inspections do not count.
+  assert.ok(commits.some(e=>e.commit_mode==='auto_refresh'));
+  assert.ok(commits.some(e=>e.commit_mode==='review_confirmed'));
+  assert.ok(commits.some(e=>e.commit_mode==='auto_ready'));
+  assert.ok(usageEvents.some(e=>e.event==='source_step'&&e.error_code==='http_403'));
+  assert.ok(usageEvents.some(e=>e.event==='source_step'&&e.error_code==='scope_mismatch'));
+  assert.ok(usageEvents.some(e=>e.event==='source_review'&&e.status==='cancelled'));
+  assert.ok(usageEvents.some(e=>e.event==='review_change'&&e.action==='value_apply'));
+  const telemetry=JSON.stringify(usageEvents);
+  for(const text of ['Example A','Example B','fictional-browser-token',rID,pID,defaults.responses.id,defaults.prescriptions.id,'unclear duration','Needs clarification from mentor'])assert.equal(telemetry.includes(text),false,text);
   assert.ok(calls.length>6&&calls.every(c=>c.method==='GET'&&c.auth==='Bearer fictional-browser-token'));assert.deepEqual(errors,[]);
   console.log('Simplified review passed: automatic clean loads, only unresolved cases, source evidence, undo, optional name editor, one completion action, cancel, refresh, mobile and corrections.');
  }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

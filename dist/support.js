@@ -1,5 +1,7 @@
 'use strict';
 (function(){
+  const usage=window.SadhanaAnalytics||{track(){}};
+  const feedbackKind=()=>['problem','improvement','question'][$('feedbackType').selectedIndex]||'problem';
   const email='dixit.yashsvi@gmail.com';
   const button=document.createElement('button');button.id='supportButton';button.className='nav';button.setAttribute('aria-label','Feedback and support');button.innerHTML='✉ <span>Feedback & support</span>';
   document.querySelector('.sidebar-bottom').before(button);
@@ -14,7 +16,8 @@
     <p>Nothing is sent by the dashboard. You review the message and send it from your email app. Dashboard version and browser details are included; imported records, names, and files are not.</p>
     <div id="supportPreview" hidden><label for="supportEmailText">Email preview</label><textarea id="supportEmailText" rows="10" readonly></textarea><div class="setup-actions"><a id="supportMailLink" class="import-button">Open email app</a><button id="copyFeedback" class="text-button" type="button">Copy email text</button></div><p>No email app configured? Copy the text and email it to the address above.</p><p id="supportCopyStatus" role="status"></p></div></div>`;
   document.body.append(dialog);
-  button.onclick=()=>{dialog.showModal();};
+  button.onclick=()=>{dialog.showModal();usage.track('support_action',{action:'opened'});};
+  dialog.addEventListener('click',event=>{if(event.target.closest('a[href^="mailto:"]'))usage.track('support_action',{action:'mail_app_requested',value:feedbackKind()});});
   $('supportForm').addEventListener('input',()=>{$('supportPreview').hidden=true;$('supportCopyStatus').textContent='';});
   $('supportForm').onsubmit=event=>{
     event.preventDefault();const message=$('feedbackMessage').value.trim();if(!message){$('feedbackMessage').setCustomValidity('Please enter a message.');$('feedbackMessage').reportValidity();return;}
@@ -23,8 +26,8 @@
     const body=message+'\n\n---\nDashboard version: '+version+'\nBrowser: '+navigator.userAgent;
     $('supportEmailText').value='To: '+email+'\nSubject: '+subject+'\n\n'+body;
     $('supportMailLink').href='mailto:'+email+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
-    $('supportPreview').hidden=false;
+    $('supportPreview').hidden=false;usage.track('support_action',{action:'email_prepared',value:feedbackKind()});
   };
   $('feedbackMessage').addEventListener('input',()=>$('feedbackMessage').setCustomValidity(''));
-  $('copyFeedback').onclick=async()=>{try{await navigator.clipboard.writeText($('supportEmailText').value);$('supportCopyStatus').textContent='Copied. Paste into an email to '+email+'.';}catch(_){$('supportEmailText').focus();$('supportEmailText').select();$('supportCopyStatus').textContent='Select and copy the preview text, then paste it into your email.';}};
+  $('copyFeedback').onclick=async()=>{try{await navigator.clipboard.writeText($('supportEmailText').value);usage.track('support_action',{action:'clipboard_succeeded',value:feedbackKind()});$('supportCopyStatus').textContent='Copied. Paste into an email to '+email+'.';}catch(_){usage.track('support_action',{action:'clipboard_fallback',value:feedbackKind()});$('supportEmailText').focus();$('supportEmailText').select();$('supportCopyStatus').textContent='Select and copy the preview text, then paste it into your email.';}};
 })();
